@@ -190,7 +190,15 @@ def infer(prompt: str, image: Path | None = None, *, port: int = 18765,
         response = conn.getresponse()
         if response.status != 200:
             raise ProtocolError(f'HTTP {response.status}')
-        if response.getheader('Content-Type', '').split(';')[0].strip().lower() != 'text/event-stream':
+        # AXLLM may emit duplicate identical Content-Type headers. http.client
+        # joins duplicate values in getheader(), so inspect all values instead.
+        media_types = [
+            part.split(';', 1)[0].strip().lower()
+            for name, value in response.getheaders()
+            if name.lower() == 'content-type'
+            for part in value.split(',')
+        ]
+        if not media_types or any(kind != 'text/event-stream' for kind in media_types):
             raise ProtocolError('expected text/event-stream')
         def lines() -> Iterator[bytes]:
             while True:

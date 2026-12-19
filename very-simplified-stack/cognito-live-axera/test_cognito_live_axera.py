@@ -101,18 +101,22 @@ class ProtocolTests(unittest.TestCase):
 
 
 class HTTPTests(unittest.TestCase):
-    def test_http_loopback(self):
+    def run_http(self, headers):
         observed = {}
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 observed['path'] = self.path
                 observed['body'] = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 self.send_response(200)
-                self.send_header('Content-Type', 'text/event-stream')
+                for value in headers:
+                    self.send_header('Content-Type', value)
                 self.end_headers()
-                for line in stream('<think>hidden</think>', '4'):
-                    self.wfile.write(line)
-                    self.wfile.flush()
+                try:
+                    for line in stream('<think>hidden</think>', '4'):
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             def log_message(self, *args):
                 pass
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -126,6 +130,24 @@ class HTTPTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join()
+
+    def test_http_loopback(self):
+        self.run_http(['text/event-stream'])
+
+    def test_http_duplicate_sse_content_type(self):
+        # AXLLM emits repeated Content-Type headers in its streaming response.
+        self.run_http(['text/event-stream', 'text/event-stream'])
+
+    def test_http_combined_sse_content_type(self):
+        self.run_http(['text/event-stream; charset=utf-8, text/event-stream'])
+
+    def test_http_conflicting_content_type(self):
+        with self.assertRaisesRegex(c.ProtocolError, 'expected text/event-stream'):
+            self.run_http(['text/event-stream', 'application/json'])
+
+    def test_http_missing_content_type(self):
+        with self.assertRaisesRegex(c.ProtocolError, 'expected text/event-stream'):
+            self.run_http([])
 
 
 if __name__ == '__main__':
